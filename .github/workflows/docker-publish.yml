@@ -3,7 +3,15 @@ name: Build and Publish GameNest
 on:
   push:
     branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  schedule:
+    - cron: '45 3 * * 0'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-push:
@@ -21,25 +29,40 @@ jobs:
         env:
           OWNER: '${{ github.repository_owner }}'
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Registry login skipped on pull requests
       - name: Log in to the Container registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # PHP-FPM application container
       - name: Build and push PHP App
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./docker/php/Dockerfile
-          push: true
+          pull: true
+          push: ${{ github.event_name != 'pull_request' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
           tags: ghcr.io/${{ env.OWNER_LC }}/gamenest-php:latest
+          cache-from: type=gha,scope=gamenest-php
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=gamenest-php' || '' }}
 
+      # Nginx frontend container
       - name: Build and push Nginx
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./docker/nginx/Dockerfile
-          push: true
+          pull: true
+          push: ${{ github.event_name != 'pull_request' }}
+          no-cache: ${{ github.event_name == 'schedule' }}
           tags: ghcr.io/${{ env.OWNER_LC }}/gamenest-nginx:latest
+          cache-from: type=gha,scope=gamenest-nginx
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=gamenest-nginx' || '' }}
